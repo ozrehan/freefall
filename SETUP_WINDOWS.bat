@@ -11,7 +11,7 @@ if errorlevel 1 goto :fail
 
 if not exist ".venv\Scripts\python.exe" (
     echo Creating virtual environment in .venv ...
-    "!PYEXE!" -m venv .venv
+    !PYEXE! -m venv .venv
     if errorlevel 1 goto :fail
 )
 
