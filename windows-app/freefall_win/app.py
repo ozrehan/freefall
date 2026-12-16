@@ -90,7 +90,7 @@ def session_data(settings) -> dict:
     """session.create payload for the current settings."""
     mode = getattr(settings, "mode", "dry-run") or "dry-run"
     if mode == "drive" and not getattr(settings, "drive_consent", False):
-        mode = "background"
+        mode = "dry-run"
     displays = []
     try:
         displays = _core("capture").ScreenCapture().displays()
@@ -351,6 +351,7 @@ if _QT:
                 on_level=lambda level: self.bridge.mic_level.emit(level),
             )
             self.hotkey = None
+            self._quitting = False
             self._build_tray()
             self._wire()
             self._apply_settings_to_ui()
@@ -371,11 +372,17 @@ if _QT:
         def _apply_settings_to_ui(self) -> None:
             self.window.apply_settings(self.settings)
             self.window.set_provider_label(self.settings.provider_spec, live=self.live_on)
+            self.orb.set_auto_hide(
+                bool(getattr(self.settings, "orb_auto_hide", True)),
+                float(getattr(self.settings, "orb_idle_hide_s", 6.0) or 6.0),
+            )
             if getattr(self.settings, "show_orb", True):
                 self._place_orb()
-                self.orb.show()
+                self.orb.show_companion()
             else:
-                self.orb.hide()
+                self.orb.hide_companion(user=True)
+            if getattr(self, "orb_action", None) is not None:
+                self.orb_action.setChecked(bool(getattr(self.settings, "show_orb", True)))
             set_launch_at_login(bool(getattr(self.settings, "launch_at_login", False)))
 
         def _place_orb(self) -> None:
@@ -400,6 +407,11 @@ if _QT:
                 action = QAction(label, self)
                 action.triggered.connect(slot)
                 menu.addAction(action)
+            self.orb_action = QAction("Show companion orb", self)
+            self.orb_action.setCheckable(True)
+            self.orb_action.setChecked(bool(getattr(self.settings, "show_orb", True)))
+            self.orb_action.toggled.connect(self.set_orb_visible)
+            menu.addAction(self.orb_action)
             menu.addSeparator()
             quit_action = QAction("Quit Freefall", self)
             quit_action.triggered.connect(self.quit)
@@ -430,6 +442,8 @@ if _QT:
             w.quit_requested.connect(self.quit)
             self.orb.stop_requested.connect(lambda: self.stop_task("user-input"))
             self.orb.clicked.connect(self.window.show_near_tray)
+            self.orb.hide_requested.connect(lambda: self.set_orb_visible(False))
+            self.orb.quit_requested.connect(self.quit)
             b = self.bridge
             b.event.connect(self._on_brain_event)
             b.brain_error.connect(self._on_brain_error)
@@ -440,6 +454,19 @@ if _QT:
             b.escape_twice.connect(lambda: self.stop_task("escape"))
             b.mic_chunk.connect(self._on_mic_chunk)
             b.mic_level.connect(self.orb.set_level)
+
+        def set_orb_visible(self, visible: bool) -> None:
+            self.settings.show_orb = bool(visible)
+            self.save_settings()
+            if getattr(self, "orb_action", None) is not None:
+                self.orb_action.setChecked(bool(visible))
+            if visible:
+                self._place_orb()
+                self.orb.show_companion()
+                self.window.set_status("Companion orb shown. Right-click it to hide or quit.")
+            else:
+                self.orb.hide_companion(user=True)
+                self.window.set_status("Companion orb hidden. Re-enable it from the tray menu.")
 
         def _start_hotkey(self) -> None:
             if self.hotkey is not None:
@@ -664,9 +691,20 @@ if _QT:
 
         def change_mode(self, mode: str) -> None:
             if mode == "drive" and not getattr(self.settings, "drive_consent", False):
-                self.window.set_mode(getattr(self.settings, "mode", "background"))
-                self.window.set_status("Allow Drive mode in Settings → Safety first.")
-                return
+                answer = QMessageBox.question(
+                    self.window,
+                    "Allow Drive mode?",
+                    "Drive mode lets Freefall use your real mouse and keyboard "
+                    "to do tasks. Moving the mouse yourself, or pressing Esc "
+                    "twice, stops it immediately.\n\nAllow Drive mode?",
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    self.window.set_mode(getattr(self.settings, "mode", "dry-run"))
+                    self.window.set_status(
+                        "Drive not allowed yet. Dry-run only plans and clicks nothing."
+                    )
+                    return
+                self.settings.drive_consent = True
             self.settings.mode = mode
             self.save_settings()
             self.window.set_status(f"Mode: {mode}. Reconnecting session…")
@@ -800,6 +838,12 @@ if _QT:
                     self.speaker.play_pcm(bytes(pcm))
             elif event_type == "error":
                 message = str(data.get("message") or data.get("code") or "Unknown brain error")
+                if "ConnectTimeout" in message or "timed out" in message.lower():
+                    message = (
+                        "Could not reach the AI provider in time. Check your "
+                        "internet connection (turn off VPN if one is on), then "
+                        f"send the task again.\n\nDetails: {message}"
+                    )
                 self.set_orb_state("error", "Error")
                 self.window.set_status(message)
                 self.window.set_answer(message)
@@ -860,6 +904,10 @@ if _QT:
             dialog.activateWindow()
 
         def set_orb_state(self, state: str, detail: str = "") -> None:
+            if getattr(self.settings, "show_orb", True) and state in (
+                "listening", "thinking", "working", "waiting", "done", "error",
+            ):
+                self.orb.show_companion()
             self.orb.set_state(state, detail)
             self.tray.setIcon(make_tray_icon(self._state_colors.get(state, "#fb923c")))
             self.tray.setToolTip(f"Freefall — {detail or state}")
@@ -929,6 +977,11 @@ if _QT:
 
         # -- shutdown ---------------------------------------------------------------------
         def quit(self) -> None:
+            if getattr(self, "_quitting", False):
+                return
+            self._quitting = True
+            self.orb.hide()
+            self.window.hide()
             self.mic.stop()
             if self.hotkey is not None:
                 try:
@@ -944,6 +997,8 @@ if _QT:
                     pass
                 self.brain_process = None
             self.tray.hide()
+            self.orb.close()
+            self.window.close()
             self.qt_app.quit()
 
 
