@@ -1,10 +1,19 @@
 @echo off
 setlocal EnableDelayedExpansion
 cd /d "%~dp0"
-echo Freefall Windows setup
+echo Freefall for Windows setup
 echo This creates a .venv folder and installs Freefall into it.
 echo Nothing is installed system-wide and no admin rights are needed.
 echo.
+
+rem Single-instance lock: a second setup window must not corrupt the first.
+mkdir ".setup-lock" 2>nul
+if errorlevel 1 (
+    echo Setup is already running in another window.
+    echo Wait for it to finish, then run this file again only if it failed.
+    pause
+    exit /b 1
+)
 
 call :find_python
 if errorlevel 1 goto :fail
@@ -15,8 +24,12 @@ if not exist ".venv\Scripts\python.exe" (
     if errorlevel 1 goto :fail
 )
 
-echo Installing Freefall with voice support ...
+echo Installing the Freefall brain with voice support ...
 ".venv\Scripts\python.exe" -m pip install -e ".[voice]"
+if errorlevel 1 goto :fail
+
+echo Installing the Windows app shell ...
+".venv\Scripts\python.exe" -m pip install "PySide6-Essentials>=6.7"
 if errorlevel 1 goto :fail
 
 echo.
@@ -35,13 +48,22 @@ call :check_import sounddevice
 if errorlevel 1 goto :fail
 call :check_import win32api
 if errorlevel 1 goto :fail
+call :check_import PySide6.QtWidgets
+if errorlevel 1 goto :fail
 
 echo.
 echo Running freefall doctor ...
 ".venv\Scripts\freefall.exe" doctor
 
 echo.
-echo Setup complete. Next double-click RUN_WINDOWS.bat for a safe dry run.
+echo Creating desktop shortcut ...
+powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Freefall.lnk'); $s.TargetPath='%~dp0Freefall.bat'; $s.WorkingDirectory='%~dp0'; $s.Save()" 2>nul
+if errorlevel 1 echo Shortcut creation skipped. You can still double-click Freefall.bat here.
+
+rmdir ".setup-lock" 2>nul
+echo.
+echo Setup complete. Double-click Freefall.bat or the Freefall desktop shortcut.
+echo First launch asks for your model and API key, then hold Ctrl+Space and talk.
 pause
 exit /b 0
 
@@ -49,6 +71,9 @@ exit /b 0
 set "PYEXE="
 py -3.12 --version >nul 2>&1
 if not errorlevel 1 set "PYEXE=py -3.12"
+if defined PYEXE exit /b 0
+py -3.13 --version >nul 2>&1
+if not errorlevel 1 set "PYEXE=py -3.13"
 if defined PYEXE exit /b 0
 py -3.11 --version >nul 2>&1
 if not errorlevel 1 set "PYEXE=py -3.11"
@@ -72,7 +97,9 @@ if errorlevel 1 (
 exit /b 0
 
 :fail
+rmdir ".setup-lock" 2>nul
 echo.
 echo Setup failed. Read the error above, fix it, and run SETUP_WINDOWS.bat again.
+echo If a .venv folder was left half-installed, delete it and run setup once.
 pause
 exit /b 1
