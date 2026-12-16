@@ -226,7 +226,7 @@ def test_executor_guide_refuses_click():
 def test_executor_background_refuses_click():
     ex, backend = _executor()
     ok, err, _ = ex.execute_line("click 640 360", "background", 1280, 720)
-    assert not ok and err == "background_needs_target"
+    assert not ok and "Drive mode" in err
     assert backend.events == []
     for line in ('say "hi"', "done \"ok\"", 'note "n"', 'point 10 10 "x"',
                  "inspect 0 0 100 100", "wait 0"):
