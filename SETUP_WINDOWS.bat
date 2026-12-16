@@ -29,7 +29,7 @@ echo Installing the Freefall brain with voice support ...
 if errorlevel 1 goto :fail
 
 echo Installing the Windows app shell ...
-".venv\Scripts\python.exe" -m pip install "PySide6-Essentials>=6.7"
+".venv\Scripts\python.exe" -m pip install "PySide6-Essentials>=6.7" numpy
 if errorlevel 1 goto :fail
 
 echo.
@@ -45,6 +45,8 @@ if errorlevel 1 goto :fail
 call :check_import websockets
 if errorlevel 1 goto :fail
 call :check_import sounddevice
+if errorlevel 1 goto :fail
+call :check_import numpy
 if errorlevel 1 goto :fail
 call :check_import win32api
 if errorlevel 1 goto :fail
