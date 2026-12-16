@@ -68,6 +68,6 @@ if /i not "!FF_GO!"=="L" (
 )
 echo.
 echo LIVE run. Esc twice stops everything.
-".venv\Scripts\freefall.exe" run --live --provider !FF_PROVIDER! --decider local --text "!FF_TASK!"
+".venv\Scripts\freefall.exe" run --live --yes-live --no-confirm --provider !FF_PROVIDER! --decider local --text "!FF_TASK!"
 pause
 exit /b 0
