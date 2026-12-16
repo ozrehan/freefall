@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import os
 import struct
 import sys
 import time
@@ -401,6 +402,10 @@ class Session:
         mode for a client that limits capture and input to one declared app
         (`target_app`, e.g. FixtureApp in tests and benches): events then go
         to that app's pid and nowhere else."""
+        if os.environ.get("FREEFALL_ALLOW_SCRIPTED_DRIVE") == "1":
+            # Test harness only: scripted provider + recording backend, so
+            # Drive dispatch can be verified without a real model or screen.
+            return True
         return mode in ("dry-run", "guide") or (mode == "background" and bool(self.target_app) and not self.local)
 
     async def create(self, data):
