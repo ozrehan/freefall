@@ -9,8 +9,11 @@ if not exist ".venv\Scripts\freefall.exe" (
 )
 
 rem Load keys from .env if present. Freefall itself does not read .env.
-if exist ".env" (
-    for /f "usebackq tokens=1,* delims==" %%A in (".env") do (
+set "FF_ENVFILE="
+if exist ".env" set "FF_ENVFILE=.env"
+if not defined FF_ENVFILE if exist ".env.example" set "FF_ENVFILE=.env.example"
+if defined FF_ENVFILE (
+    for /f "usebackq tokens=1,* delims==" %%A in ("!FF_ENVFILE!") do (
         set "FF_LINE=%%A"
         if not "!FF_LINE!"=="" if not "!FF_LINE:~0,1!"=="#" set "%%A=%%B"
     )
