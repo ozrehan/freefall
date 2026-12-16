@@ -15,10 +15,6 @@ if not exist ".venv\Scripts\python.exe" (
     if errorlevel 1 goto :fail
 )
 
-echo Upgrading pip inside .venv ...
-".venv\Scripts\python.exe" -m pip install --upgrade pip
-if errorlevel 1 goto :fail
-
 echo Installing Freefall with voice support ...
 ".venv\Scripts\python.exe" -m pip install -e ".[voice]"
 if errorlevel 1 goto :fail
