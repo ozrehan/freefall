@@ -229,7 +229,7 @@ def test_app_helpers_without_qt():
     assert "DEEPGRAM_API_KEY" not in keys  # missing keys are omitted, not faked
     data = session_data(FakeSettings())
     assert data["platform"] == "windows"
-    assert data["mode"] == "background"  # drive without consent is downgraded
+    assert data["mode"] == "dry-run"  # drive without consent downgrades to dry-run, never background
 
 
 def test_speaker_backend_detection():
@@ -393,3 +393,62 @@ def test_history_and_logs_dialogs(qapp, tmp_path):
     assert "line two" in logs.text.toPlainText()
     history.close()
     logs.close()
+
+
+@qt_only
+def test_orb_close_button_and_user_hide(qapp):
+    from freefall_win.orb import OrbWidget
+
+    orb = OrbWidget()
+    orb.show_companion()
+    assert orb.isVisible()
+    hidden = []
+    orb.hide_requested.connect(lambda: hidden.append(True))
+    orb._close.click()
+    assert hidden == [True]
+    orb.hide_companion(user=True)
+    assert not orb.isVisible() and orb.user_hidden
+    # Activity must not resurrect an orb the user explicitly hid.
+    orb.set_state("working")
+    assert not orb.isVisible()
+    orb.show_companion()
+    assert orb.isVisible() and not orb.user_hidden
+    orb.close()
+
+
+@qt_only
+def test_orb_auto_hides_when_idle_and_returns_for_task(qapp):
+    from freefall_win.orb import OrbWidget
+
+    orb = OrbWidget()
+    orb.set_auto_hide(True, idle_hide_s=2.0)
+    orb.show_companion()
+    orb.set_state("idle")
+    orb._last_activity -= 10.0
+    orb._on_tick()
+    assert not orb.isVisible()
+    orb.set_state("working")
+    assert orb.isVisible()
+    orb.set_auto_hide(False, idle_hide_s=2.0)
+    orb.set_state("idle")
+    orb._last_activity -= 10.0
+    orb._on_tick()
+    assert orb.isVisible()
+    orb.close()
+
+
+@qt_only
+def test_app_orb_toggle_and_quit_removes_orb(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEFALL_WINDOWS_CONFIG_DIR", str(tmp_path))
+    from freefall_win.app import FreefallApp
+
+    app = FreefallApp(qapp)
+    assert app.orb.isVisible()
+    app.set_orb_visible(False)
+    assert not app.orb.isVisible() and app.settings.show_orb is False
+    app.set_orb_visible(True)
+    assert app.orb.isVisible()
+    app.quit()
+    assert not app.orb.isVisible()
+    assert app.brain_process is None
+    app.quit()  # idempotent, never raises
