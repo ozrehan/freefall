@@ -24,6 +24,22 @@ Freefall is a voice and screen agent for macOS that works with any model: OpenAI
 
 macOS 14 or later on Apple silicon; Intel Macs are not supported ([see below](#intel-mac)). Windows and Linux are in preview: a Windows MSI (not signed yet) and a Linux AppImage are on the [releases page](https://github.com/walidboulanouar/freefall/releases).
 
+### Windows (from source, no MSI)
+
+Needs Python 3.11+ from python.org (tick "Add python.exe to PATH" in the installer). Then:
+
+1. Double-click **`SETUP_WINDOWS.bat`** — creates `.venv`, installs Freefall with voice support into it, checks each package import separately, and runs `freefall doctor`. Nothing is installed system-wide and no admin rights are needed.
+2. Double-click **`RUN_WINDOWS.bat`** — a safe dry run with the built-in demo model. No API key needed, and it clicks nothing.
+3. For a real task, set your model key and run a dry run before going live:
+
+```bat
+set GEMINI_API_KEY=your-key-here
+RUN_WINDOWS.bat run --dry-run --text "open the Downloads folder"
+RUN_WINDOWS.bat run --live --text "open the Downloads folder"
+```
+
+Windows notes: there are no macOS-style permission prompts — screen capture and input injection work from your normal account, but Freefall cannot click into windows running as administrator unless it is also run as administrator (Windows UIPI). Press **Esc twice** to stop a live run; touching the mouse or keyboard pauses it. `RUN_WINDOWS.bat doctor` reports what is missing in plain words.
+
 <p>
   <a href="https://github.com/walidboulanouar/freefall/releases/latest/download/Freefall-macOS.dmg"><img src="https://img.shields.io/badge/Download-Freefall%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download Freefall for macOS (DMG)"></a>
 </p>
