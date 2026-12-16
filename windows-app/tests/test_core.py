@@ -582,3 +582,19 @@ def test_no_qt_imports():
         "assert 'PyQt6' not in sys.modules, 'core imported PyQt6'"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_background_mode_migrates_to_usable_mode():
+    assert Settings.from_dict({"mode": "background"}).mode == "dry-run"
+    assert Settings.from_dict(
+        {"mode": "background", "drive_consent": True}
+    ).mode == "drive"
+    s = Settings.from_dict({"orb_auto_hide": False, "orb_idle_hide_s": 999})
+    assert s.orb_auto_hide is False and s.orb_idle_hide_s == 120.0
+
+
+def test_session_never_silently_falls_back_to_background():
+    from freefall_win.app import session_data
+
+    assert session_data(Settings(mode="drive", drive_consent=False))["mode"] == "dry-run"
+    assert session_data(Settings(mode="drive", drive_consent=True))["mode"] == "drive"
