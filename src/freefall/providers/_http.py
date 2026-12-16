@@ -12,7 +12,8 @@ from ..config import _is_loopback
 from ..redact import redact_provider_text
 from .base import ProviderError, StreamTiming
 
-DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0)
+DEFAULT_TIMEOUT = httpx.Timeout(connect=15.0, read=60.0, write=30.0, pool=10.0)
+CONNECT_RETRIES = 2  # extra attempts when the provider cannot be reached at all
 USER_AGENT = "freefall/0.1"
 
 # base URL -> (event loop, pooled client). An httpx.AsyncClient belongs to
@@ -91,7 +92,20 @@ async def _sse_data(resp: httpx.Response) -> AsyncIterator[str | None]:
     yield None
 
 
-async def sse_json(
+def _is_connect_failure(exc: BaseException) -> bool:
+    """True when nothing reached the provider, so a retry cannot duplicate work."""
+    return isinstance(exc, (httpx.ConnectTimeout, httpx.ConnectError, httpx.PoolTimeout))
+
+
+def _connect_error(url: str, exc: BaseException) -> ProviderError:
+    host = httpx.URL(url).host
+    return ProviderError(
+        f"could not reach {host} ({type(exc).__name__}). Check the internet "
+        "connection, turn off any VPN, and try again."
+    )
+
+
+async def _sse_json_once(
     url: str,
     *,
     headers: dict[str, str],
@@ -131,11 +145,50 @@ async def sse_json(
                 yield event
 
 
+async def sse_json(
+    url: str,
+    *,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    timing: StreamTiming | None = None,
+    base_url: str = "",
+) -> AsyncIterator[dict[str, Any]]:
+    """sse_json with connect-failure retries (only before any event arrives)."""
+    attempt = 0
+    while True:
+        yielded = False
+        try:
+            async for event in _sse_json_once(
+                url, headers=headers, payload=payload, timing=timing, base_url=base_url
+            ):
+                yielded = True
+                yield event
+            return
+        except Exception as exc:
+            if yielded or not _is_connect_failure(exc):
+                raise
+            attempt += 1
+            if attempt > CONNECT_RETRIES:
+                raise _connect_error(url, exc) from exc
+            await asyncio.sleep(1.5 * attempt)
+
+
 async def post_json(
     url: str, *, headers: dict[str, str], payload: dict[str, Any], base_url: str = "", timeout: float | None = None
 ) -> dict[str, Any]:
     c = client(base_url or _origin(url))
-    resp = await c.post(url, headers=headers, json=payload, timeout=timeout or DEFAULT_TIMEOUT)
+    attempt = 0
+    while True:
+        try:
+            resp = await c.post(url, headers=headers, json=payload, timeout=timeout or DEFAULT_TIMEOUT)
+            break
+        except Exception as exc:
+            if not _is_connect_failure(exc):
+                raise
+            attempt += 1
+            if attempt > CONNECT_RETRIES:
+                raise _connect_error(url, exc) from exc
+            await asyncio.sleep(1.5 * attempt)
     if resp.status_code >= 400:
         raise ProviderError(f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(resp.content)}")
     return resp.json()

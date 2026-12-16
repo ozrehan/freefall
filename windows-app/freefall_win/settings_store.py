@@ -64,6 +64,8 @@ class Settings:
     drive_consent: bool = False
     speak_replies: bool = False
     show_orb: bool = True
+    orb_auto_hide: bool = True
+    orb_idle_hide_s: float = 6.0
     follow_cursor: bool = True
     hotkey: str = "ctrl+space"
     disclosure_accepted: bool = False
@@ -94,8 +96,16 @@ class Settings:
             elif isinstance(default, str):
                 if isinstance(value, str) and value.strip():
                     setattr(out, f.name, value)
+            elif isinstance(default, float):
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    setattr(out, f.name, float(value))
         if out.mode not in MODES:
             out.mode = "dry-run"
+        # Migration: Background cannot act in the Windows client, and older
+        # builds silently fell back to it. Never strand a user there.
+        if out.mode == "background":
+            out.mode = "drive" if out.drive_consent else "dry-run"
+        out.orb_idle_hide_s = min(120.0, max(2.0, out.orb_idle_hide_s))
         return out
 
 

@@ -20,7 +20,7 @@ from typing import Callable, Optional
 
 MODES = (
     ("dry-run", "Dry-run", "Plans every step, posts nothing to your apps."),
-    ("background", "Background", "Acts in your apps while you keep working. Your pointer stays put."),
+    ("background", "Background", "Not able to open or control apps on Windows yet — use Drive to let Freefall act."),
     ("drive", "Drive", "Uses your real mouse and keyboard. Move to take over."),
     ("guide", "Guide", "Explains, points and draws. You do the clicking; it never acts."),
 )
@@ -936,6 +936,12 @@ if _QT:
             self.speak_check = QCheckBox("Speak replies out loud")
             self.speak_check.setChecked(bool(getattr(self.settings, "speak_replies", False)))
             layout.addWidget(self.speak_check)
+            self.drive_check = QCheckBox(
+                "Allow Drive mode — Freefall uses my real mouse and keyboard "
+                "(Esc twice stops it)"
+            )
+            self.drive_check.setChecked(True)
+            layout.addWidget(self.drive_check)
             mic_row = QHBoxLayout()
             self.mic_test_btn = QPushButton("Test microphone (3s)")
             self.mic_test_btn.clicked.connect(self._test_mic)
@@ -1023,6 +1029,8 @@ if _QT:
             s.stt_language = self.language_edit.text().strip()
             s.hotkey = self.hotkey_edit.text().strip() or "ctrl+space"
             s.speak_replies = self.speak_check.isChecked()
+            s.drive_consent = self.drive_check.isChecked()
+            s.mode = "drive" if s.drive_consent else "dry-run"
             s.disclosure_accepted = True
             s.onboarded = True
             if self.on_save is not None:
@@ -1092,6 +1100,13 @@ if _QT:
             self.show_orb_check = QCheckBox("Show companion orb")
             self.show_orb_check.setChecked(bool(getattr(self.settings, "show_orb", True)))
             form.addRow("", self.show_orb_check)
+            self.orb_auto_hide_check = QCheckBox(
+                "Hide companion orb when idle (it returns during tasks)"
+            )
+            self.orb_auto_hide_check.setChecked(
+                bool(getattr(self.settings, "orb_auto_hide", True))
+            )
+            form.addRow("", self.orb_auto_hide_check)
             self.follow_check = QCheckBox("Orb follows the action on screen")
             self.follow_check.setChecked(bool(getattr(self.settings, "follow_cursor", True)))
             form.addRow("", self.follow_check)
@@ -1287,8 +1302,9 @@ if _QT:
             s.stt_language = self.language_edit.text().strip()
             s.mode = self.mode_combo.currentData() or "dry-run"
             if s.mode == "drive" and not self.drive_check.isChecked():
-                s.mode = "background"
+                s.mode = "dry-run"
             s.show_orb = self.show_orb_check.isChecked()
+            s.orb_auto_hide = self.orb_auto_hide_check.isChecked()
             s.follow_cursor = self.follow_check.isChecked()
             s.launch_at_login = self.launch_check.isChecked()
             s.speak_replies = self.speak_check.isChecked()

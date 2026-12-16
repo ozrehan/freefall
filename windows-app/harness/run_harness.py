@@ -129,7 +129,8 @@ async def main() -> int:
             sys.executable, REPO, settings, {},
             port=18765,
             log_path=Path(tmp) / "brain.log",
-            env_extra={"FREEFALL_FAKE_SCRIPT_FILE": str(script_file)},
+            env_extra={"FREEFALL_FAKE_SCRIPT_FILE": str(script_file),
+                       "FREEFALL_ALLOW_SCRIPTED_DRIVE": "1"},
         )
         token = brain.start()
         try:
@@ -172,6 +173,27 @@ async def main() -> int:
                   f"events={kinds}")
             await client.close()
 
+            # 3b. Drive typed task end-to-end (the exact task Rehan tried):
+            # Win key -> type chrome -> Enter -> type query -> Enter, in order.
+            backend = RecordingBackend()
+            client, log = await run_session(brain, token, "drive", backend,
+                                            confirmations=False)
+            await client.send_text_task("open chrome and search the meaning of hi")
+            ev = await log.wait_for(task_done, what="drive typed task done")
+            described = [e.describe() for e in backend.events]
+            expected = ["key_down(cmd", "key_up(cmd", "unicode('chrome')",
+                        "key_down(return", "key_up(return",
+                        "unicode('meaning of hi')",
+                        "key_down(return", "key_up(return"]
+            # Scripted provider may replay its script on a second turn;
+            # the first full sequence must dispatch in exact order.
+            order_ok = len(described) >= len(expected) and all(
+                d.startswith(e) for d, e in zip(described, expected))
+            check("drive typed task dispatches Win/type/Enter in order",
+                  ev["data"]["state"] == "done" and order_ok,
+                  f"events={described}")
+            await client.close()
+
             # 4. Push-to-talk voice pipeline: PCM chunks -> fake STT -> task.
             backend = RecordingBackend()
             client, log = await run_session(brain, token, "dry-run", backend)
@@ -208,6 +230,38 @@ async def main() -> int:
     ok = all(orb.transition(s) for s in seq)
     check("orb transitions idle->listening->thinking->working->waiting->working->done",
           ok and orb.state == "done", f"history={[h[0] for h in orb.history]}")
+
+    # 7. Mode defaults: never silently Background.
+    from freefall_win.app import session_data
+    check("mode migration background->dry-run/drive",
+          Settings.from_dict({"mode": "background"}).mode == "dry-run"
+          and Settings.from_dict({"mode": "background", "drive_consent": True}).mode == "drive")
+    check("session drive without consent downgrades to dry-run",
+          session_data(Settings(mode="drive", drive_consent=False))["mode"] == "dry-run")
+
+    # 8. Orb hide / auto-hide / quit (offscreen Qt).
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+        from freefall_win.orb import OrbWidget
+        qt = QApplication.instance() or QApplication([])
+        orb = OrbWidget()
+        orb.set_auto_hide(True, idle_hide_s=2.0)
+        orb.show_companion()
+        orb.set_state("idle")
+        orb._last_activity -= 10.0
+        orb._on_tick()
+        auto_hidden = not orb.isVisible()
+        orb.set_state("working")
+        returned = orb.isVisible()
+        orb.hide_companion(user=True)
+        orb.set_state("working")
+        stayed_hidden = not orb.isVisible()
+        check("orb auto-hides idle, returns for task, user-hide sticks",
+              auto_hidden and returned and stayed_hidden)
+        orb.close()
+    except Exception as exc:  # PySide6 missing in some envs
+        check("orb auto-hides idle, returns for task, user-hide sticks", False, str(exc))
 
     failed = [r for r in RESULTS if not r[1]]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} harness checks passed")

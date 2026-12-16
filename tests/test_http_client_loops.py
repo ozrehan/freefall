@@ -129,3 +129,51 @@ def test_loopback_forms_that_skip_the_proxy():
             await aclose_all()
 
     asyncio.run(check())
+
+
+def test_post_json_retries_connect_failures_then_succeeds(monkeypatch):
+    import httpx
+
+    from freefall.providers import _http
+
+    calls = {"n": 0}
+
+    class FlakyClient:
+        async def post(self, url, headers=None, json=None, timeout=None):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise httpx.ConnectTimeout("slow", request=httpx.Request("POST", url))
+            return httpx.Response(200, json={"ok": True},
+                                  request=httpx.Request("POST", url))
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(_http, "client", lambda base_url="": FlakyClient())
+    monkeypatch.setattr(_http.asyncio, "sleep", no_sleep)
+    result = asyncio.run(
+        post_json("https://generativelanguage.googleapis.com/v1/x",
+                  headers={}, payload={})
+    )
+    assert result == {"ok": True}
+    assert calls["n"] == 3
+
+
+def test_post_json_connect_failure_error_is_plain(monkeypatch):
+    import httpx
+    import pytest
+
+    from freefall.providers import _http
+    from freefall.providers.base import ProviderError
+
+    class DeadClient:
+        async def post(self, url, headers=None, json=None, timeout=None):
+            raise httpx.ConnectTimeout("slow", request=httpx.Request("POST", url))
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(_http, "client", lambda base_url="": DeadClient())
+    monkeypatch.setattr(_http.asyncio, "sleep", no_sleep)
+    with pytest.raises(ProviderError, match="could not reach"):
+        asyncio.run(post_json("https://example.com/v1", headers={}, payload={}))

@@ -117,7 +117,8 @@ class OrbStateMachine:
 try:  # pragma: no cover - exercised when PySide6 is present
     from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer, Signal
     from PySide6.QtGui import QColor, QCursor, QPainter, QPainterPath, QRadialGradient
-    from PySide6.QtWidgets import QLabel, QPushButton, QWidget
+    from PySide6.QtGui import QAction
+    from PySide6.QtWidgets import QLabel, QMenu, QPushButton, QWidget
 
     _QT = True
 except Exception:  # pragma: no cover
@@ -139,6 +140,8 @@ if _QT:
 
         stop_requested = Signal()
         clicked = Signal()
+        hide_requested = Signal()
+        quit_requested = Signal()
 
         ORB = 56          # orb body diameter, px
         PAD = 26          # room for listening rings
@@ -147,6 +150,10 @@ if _QT:
         def __init__(self, parent=None) -> None:
             super().__init__(parent)
             self.machine = OrbStateMachine()
+            self._auto_hide = True
+            self._idle_hide_s = 6.0
+            self._user_hidden = False
+            self._last_activity = time.monotonic()
             self._level = 0.0
             self._phase = 0.0
             self._anim: Optional[QPropertyAnimation] = None
@@ -192,6 +199,18 @@ if _QT:
             self._stop.clicked.connect(self.stop_requested.emit)
             self._stop.hide()
 
+            self._close = QPushButton("×", self)
+            self._close.setToolTip("Hide companion orb")
+            self._close.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._close.setFixedSize(24, 24)
+            self._close.setStyleSheet(
+                "QPushButton{background:rgba(24,26,34,220);color:#e8ebf2;"
+                "border:1px solid rgba(255,255,255,50);border-radius:12px;"
+                "font-size:15px;font-weight:700;padding:0;}"
+                "QPushButton:hover{background:#b91c1c;color:white;}"
+            )
+            self._close.clicked.connect(self.hide_requested.emit)
+
             self._tick = QTimer(self)
             self._tick.setInterval(50)
             self._tick.timeout.connect(self._on_tick)
@@ -204,11 +223,35 @@ if _QT:
         def state(self) -> str:
             return self.machine.state
 
+        def set_auto_hide(self, enabled: bool, idle_hide_s: float = 6.0) -> None:
+            self._auto_hide = bool(enabled)
+            self._idle_hide_s = min(120.0, max(2.0, float(idle_hide_s or 6.0)))
+            self._last_activity = time.monotonic()
+
+        def show_companion(self) -> None:
+            self._user_hidden = False
+            self._last_activity = time.monotonic()
+            self.show()
+            self.raise_()
+
+        def hide_companion(self, *, user: bool = False) -> None:
+            if user:
+                self._user_hidden = True
+            self.hide()
+
+        @property
+        def user_hidden(self) -> bool:
+            return self._user_hidden
+
         def set_state(self, state: str, detail: str = "") -> None:
             # The widget must never refuse a state the app asks for; the
             # machine's legality rules are for logic/tests, so force here
             # but still record through the machine.
             self.machine.transition(state, detail, force=True)
+            if state != "idle":
+                self._last_activity = time.monotonic()
+                if not self._user_hidden:
+                    self.show()
             self._pill.setText(self.machine.label)
             self._pill.adjustSize()
             self._stop.setVisible(self.machine.busy)
@@ -271,17 +314,28 @@ if _QT:
             self._pill.adjustSize()
             self._stop.adjustSize()
             if self._stop.isVisible():
-                total = self._pill.width() + 6 + self._stop.width()
+                total = self._pill.width() + 6 + self._stop.width() + 6 + self._close.width()
                 x = (width - total) // 2
                 self._pill.move(x, pill_y)
                 self._stop.move(x + self._pill.width() + 6, pill_y)
+                self._close.move(x + self._pill.width() + 6 + self._stop.width() + 6, pill_y + 1)
             else:
-                self._pill.move((width - self._pill.width()) // 2, pill_y)
+                total = self._pill.width() + 6 + self._close.width()
+                x = (width - total) // 2
+                self._pill.move(x, pill_y)
+                self._close.move(x + self._pill.width() + 6, pill_y + 1)
 
         def _on_tick(self) -> None:
             self._phase += 0.12
             if self.machine.tick():
                 self.set_state(self.machine.state)
+            if (
+                self._auto_hide
+                and self.isVisible()
+                and self.machine.state == "idle"
+                and time.monotonic() - self._last_activity >= self._idle_hide_s
+            ):
+                self.hide()
             if self.machine.state in ("listening", "thinking", "working"):
                 self.update()
             self._update_click_through()
@@ -292,14 +346,32 @@ if _QT:
             local = self.mapFromGlobal(QCursor.pos())
             over_pill = self._pill.geometry().contains(local)
             over_stop = self._stop.isVisible() and self._stop.geometry().contains(local)
-            interactive = over_pill or over_stop
+            over_close = self._close.geometry().contains(local)
+            cx = self.width() / 2.0
+            cy = self._orb_top + self.ORB / 2.0
+            over_orb = (local.x() - cx) ** 2 + (local.y() - cy) ** 2 <= (self.ORB / 2.0 + 4) ** 2
+            interactive = over_pill or over_stop or over_close or over_orb
             if self.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents) == interactive:
                 self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not interactive)
 
         def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt name)
-            if self._pill.geometry().contains(event.position().toPoint()):
+            if event.button() == Qt.MouseButton.LeftButton:
                 self.clicked.emit()
             super().mousePressEvent(event)
+
+        def contextMenuEvent(self, event) -> None:  # noqa: N802 (Qt name)
+            menu = QMenu(self)
+            hide_action = QAction("Hide companion orb", self)
+            hide_action.triggered.connect(self.hide_requested.emit)
+            menu.addAction(hide_action)
+            open_action = QAction("Open Freefall", self)
+            open_action.triggered.connect(self.clicked.emit)
+            menu.addAction(open_action)
+            menu.addSeparator()
+            quit_action = QAction("Quit Freefall", self)
+            quit_action.triggered.connect(self.quit_requested.emit)
+            menu.addAction(quit_action)
+            menu.exec(event.globalPos())
 
         def paintEvent(self, _event) -> None:  # noqa: N802 (Qt name)
             painter = QPainter(self)
