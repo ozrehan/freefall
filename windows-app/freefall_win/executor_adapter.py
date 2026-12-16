@@ -44,7 +44,7 @@ from urllib.parse import urlparse
 MODES = ("dry-run", "background", "drive", "guide")
 
 GUIDE_REFUSAL = "guide_mode: Guide never acts; point, circle or say instead"
-BACKGROUND_REFUSAL = "background_needs_target"
+BACKGROUND_REFUSAL = "Background mode cannot open apps yet. Switch to Drive mode to let Freefall act."
 COPY_REFUSAL = "copy_failed: clipboard copy is not implemented in the Windows client yet"
 
 # Verbs that never post input in any mode.
